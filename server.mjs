@@ -7,8 +7,8 @@ import { getOrders, isReportingPeriod } from './orders.mjs';
 const email = process.env.VENDOR_EMAIL?.trim().toLowerCase();
 const password = process.env.VENDOR_PASSWORD;
 const port = Number(process.env.PORT ?? 4173);
-if (!email || !password || password.length < 16 || Buffer.byteLength(password) > 1024) {
-  throw new Error('Set VENDOR_EMAIL and a VENDOR_PASSWORD of at least 16 characters and at most 1024 bytes.');
+if (!email || !password || Buffer.byteLength(password) > 1024) {
+  throw new Error('Set VENDOR_EMAIL and a non-empty VENDOR_PASSWORD of at most 1024 bytes.');
 }
 
 const deriveKey = promisify(scrypt);

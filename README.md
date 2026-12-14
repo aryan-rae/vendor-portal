@@ -4,7 +4,7 @@ A vendor workspace for reviewing received purchase orders, invoices and payment 
 
 ## Start the portal
 
-Use Node.js 24. Copy `.env.example` to `.env` and set `VENDOR_EMAIL` and `VENDOR_PASSWORD`. Choose a password of at least 16 characters. Then run:
+Use Node.js 24. Copy `.env.example` to `.env` and set `VENDOR_EMAIL` and `VENDOR_PASSWORD`. Then run:
 
 ```sh
 node --env-file=.env server.mjs
