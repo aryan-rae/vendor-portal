@@ -7,10 +7,10 @@ A vendor workspace for reviewing received purchase orders, invoices and payment 
 Use Node.js 24. Copy `.env.example` to `.env` and set `VENDOR_EMAIL` and `VENDOR_PASSWORD`. Then run:
 
 ```sh
-node --env-file=.env server.mjs
+node server.mjs
 ```
 
-Open [the local portal](http://localhost:4173/) and sign in with the configured vendor account. The server binds to the loopback interface. Keep `.env` private.
+Open [the local portal](http://localhost:4173/) and sign in with the configured vendor account. The server loads the repo’s local `.env` at startup. Any browser profile on the same Mac can use the configured account and receives its own session. The server binds to the loopback interface. Keep `.env` private.
 
 The prototype supports one configured demo account. The server checks credentials, limits repeated attempts and keeps sessions in memory. Sessions expire after eight hours, on sign-out, or when the server restarts. Production use needs vendor identity provisioning, per-vendor data access, and HTTPS.
 

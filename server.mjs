@@ -2,7 +2,15 @@ import { createServer } from 'node:http';
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
-import { getOrders, isReportingPeriod } from './orders.mjs';
+import { fileURLToPath } from 'node:url';
+
+try {
+  process.loadEnvFile(fileURLToPath(new URL('.env', import.meta.url)));
+} catch (error) {
+  if (error.code !== 'ENOENT') throw error;
+}
+
+const { getOrders, isReportingPeriod } = await import('./orders.mjs');
 
 const email = process.env.VENDOR_EMAIL?.trim().toLowerCase();
 const password = process.env.VENDOR_PASSWORD;
