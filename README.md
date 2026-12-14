@@ -1,16 +1,21 @@
 # Licious Vendor Portal prototype
 
-Standalone, responsive front-end concept for the vendor reporting MVP. It follows Licious brand styling and the typography and charcoal navigation used by the Licious TMS workspace.
+A vendor workspace for reviewing received purchase orders, invoices and payment status. All records are fictional. SAP is pending integration.
 
-## Preview
+## Start the portal
 
-Open `index.html` in a browser, or run `python3 -m http.server 4173` from this folder and visit http://localhost:4173.
+Use Node.js 24. Copy `.env.example` to `.env` and set `VENDOR_EMAIL` and `VENDOR_PASSWORD`. Choose a password of at least 16 characters. Then run:
 
-## Included
+```sh
+node --env-file=.env server.mjs
+```
 
-- 7, 30 and 90 day reporting controls
-- Sent, accepted and rejected quantity, invoice value and payment summary
-- Received purchase order table with search and detail modal
-- CSV download and responsive layout
+Open [the local portal](http://localhost:4173/) and sign in with the configured vendor account. The server binds to the loopback interface. Keep `.env` private.
 
-All portal figures and vendor/PO details are illustrative sample data. SAP integration is not connected.
+The prototype supports one configured demo account. The server checks credentials, limits repeated attempts and keeps sessions in memory. Sessions expire after eight hours, on sign-out, or when the server restarts. Production use needs vendor identity provisioning, per-vendor data access, and HTTPS.
+
+## Explore the workspace
+
+- See sent, accepted and rejected quantities, invoice values and payment status.
+- Search received POs, open order details and download a sample CSV.
+- Explore the 7, 30 and 90 day controls, which currently illustrate the reporting UI.

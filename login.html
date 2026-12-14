@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in | Licious Vendor Portal</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="login-page">
+  <main class="login-card">
+    <div class="brand"><b>licious</b><span>VENDOR PORTAL</span></div>
+    <h1>Sign in to your vendor account</h1>
+    <p>View your received purchase orders, invoices and payment status.</p>
+    <!-- login-error -->
+    <form method="post" action="/login">
+      <label for="email">Email address</label>
+      <input id="email" name="email" type="email" autocomplete="username" maxlength="254" required>
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" maxlength="1024" required>
+      <button type="submit">Sign in</button>
+    </form>
+    <small>Prototype workspace · Sample data</small>
+  </main>
+</body>
+</html>
