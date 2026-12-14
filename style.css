@@ -53,3 +53,23 @@
 .report-status:empty { display: none; }
 .order-link { border: 0; padding: 0; background: none; color: var(--pink); font: inherit; font-weight: 700; cursor: pointer; }
 .order-link:hover { text-decoration: underline; }
+
+.vendor-switch { display: grid; gap: 6px; margin: -15px 16px 20px; color: #e9ecef; font-size: 12px; }
+.vendor-switch[hidden] { display: none; }
+.vendor-switch select { min-width: 0; padding: 8px; border: 1px solid #565656; border-radius: 6px; background: #292929; color: #fff; font: inherit; }
+@media (max-width: 760px) {
+  .vendor-switch { margin: -5px 5px 10px; gap: 4px; font-size: 9px; text-align: center; }
+  .vendor-switch select { width: 100%; padding: 4px 0; }
+}
+
+[hidden] { display: none !important; }
+#purchase-view, #invoice-view, #payment-view, #document-view { scroll-margin-top: 20px; }
+.orders-head h2 { font-size: 14px; margin: 0; }
+.orders-head #invoice-search { width: 145px; }
+.table-actions label[for="payment-filter"] { padding: 0; border: 0; }
+.payment-metrics .metric { height: auto; min-height: 100px; }
+.report-list > div { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 17px 20px; border-top: 1px solid var(--border); }
+.report-list b { font-size: 13px; }
+.report-list p { margin: 5px 0 0; font-size: 12px; color: var(--muted); }
+.report-list .download { flex: 0 0 auto; font-size: 11px; }
+.download:disabled { opacity: .5; cursor: not-allowed; }

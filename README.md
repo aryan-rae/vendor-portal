@@ -12,13 +12,24 @@ node server.mjs
 
 Open [the local portal](http://localhost:4173/) and sign in with the configured vendor account. The server loads the repo’s local `.env` at startup. Any browser profile on the same Mac can use the configured account and receives its own session. The server binds to the loopback interface. Keep `.env` private.
 
-The prototype supports one configured demo account. The server checks credentials, limits repeated attempts and keeps sessions in memory. Sessions expire after eight hours, on sign-out, or when the server restarts. Production use needs vendor identity provisioning, per-vendor data access, and HTTPS.
+In demo mode, the primary account can switch between the sample vendors in the sidebar. Setting the optional demo vendor passwords enables separate sign-ins that can access only their own records. In SAP mode, the configured account is scoped to its SAP vendor ID. The server checks credentials, limits repeated attempts and stores sessions in a local SQLite database. Sessions survive refreshes and restarts and expire after eight hours, on sign-out, or when the account credentials or vendor access change. Production use needs vendor identity provisioning, per-vendor data access, and HTTPS.
 
 ## Explore the workspace
 
-- See sent, accepted and rejected quantities, invoice values and payment status.
-- Search received POs, open order details and download a sample CSV.
-- Filter receipts, totals and CSV exports to the last 7, 30 or 90 days.
+- **Overview** shows receipt quantities, the settlement summary and the latest five receipts.
+- **Purchase orders** lists received POs with a search, payment status filter and receipt details.
+- **Invoices** lists unique invoices with their associated POs, quantities and values.
+- **Payments** shows invoice values grouped by settlement status and a filterable list of invoices.
+- **Documents** offers separate purchase order, invoice and payment CSV exports.
+- The vendor and 7, 30 or 90 day period apply across all five views.
+
+| Optional demo login | Local password setting |
+| --- | --- |
+| `protac@example.com` | `DEMO_PROTAC_PASSWORD` |
+| `pragathi@example.com` | `DEMO_PRAGATHI_PASSWORD` |
+| `vendor4@example.com` | `DEMO_VENDOR_4_PASSWORD` |
+
+Set `DEMO_VENDOR_4_NAME` to choose the label shown for the fourth vendor.
 
 ## Connect the SAP portal
 

@@ -10,6 +10,21 @@ let report;
 let activeRequest;
 let visibleOrders = [];
 let paymentFilter = '';
+let selectedDays = 30;
+let selectedVendorId = '';
+let activeView = 'Overview';
+let invoiceRows = [];
+let paymentRows = [];
+
+const views = {
+  Overview: ['overview', 'See your recent receipts and invoice activity with Licious.'],
+  'Purchase orders': ['purchase-orders', 'Find received POs and compare sent, accepted and rejected quantities.'],
+  Invoices: ['invoices', 'Review invoice quantities and values against your purchase orders.'],
+  Payments: ['payments', 'Track which invoices are paid, processing or still pending.'],
+  Documents: ['documents', 'Download reports for your vendor account.'],
+};
+const exportView = { Overview: 'orders', 'Purchase orders': 'orders', Invoices: 'invoices', Payments: 'payments' };
+const openStatuses = ['Processing', 'Pending', 'Partially paid'];
 
 function escapeHtml(value) {
   const node = document.createElement('span');
@@ -44,23 +59,95 @@ function renderOrders() {
   const orders = report?.orders ?? [];
   visibleOrders = orders.filter(order => {
     const matchesSearch = [order.poNumber, order.receiptId].some(value => value.toLowerCase().includes(search));
-    return matchesSearch && (!paymentFilter || orderStatus(order) === paymentFilter);
+    return activeView === 'Overview' || (matchesSearch && (!paymentFilter || orderStatus(order) === paymentFilter));
   });
+  if (activeView === 'Overview') visibleOrders = visibleOrders.slice(0, 5);
   $('#rows').innerHTML = visibleOrders.map((order, index) => {
     const status = orderStatus(order);
     const statusClass = ['Paid', 'Processing'].includes(status) ? status.toLowerCase() : 'pending';
     return `<tr>
       <td><button type="button" class="order-link" data-order="${index}">${escapeHtml(order.poNumber)}</button></td>
-      <td>${fullDate(order.receivedDate)}</td><td>${formatKg(order.sentKg)}</td>
+      <td>${escapeHtml(order.receiptId)}</td><td>${fullDate(order.receivedDate)}</td><td>${formatKg(order.sentKg)}</td>
       <td>${formatKg(order.acceptedKg)}</td><td>${formatKg(order.rejectedKg)}</td>
       <td>${order.invoices.length ? formatKg(invoiceQuantity(order.invoices)) : '—'}</td>
       <td>${order.invoices.length ? money.format(invoiceValue(order.invoices) / 100) : '—'}</td>
-      <td><span class="status ${statusClass}">${status}</span></td><td></td>
+      <td><span class="status ${statusClass}">${status}</span></td>
     </tr>`;
   }).join('') || '<tr><td colspan="9">No receipts to show.</td></tr>';
-  $('#download').disabled = !visibleOrders.length;
   $('#count').textContent = visibleOrders.length;
   $('#total-count').textContent = new Set(orders.map(order => order.receiptId)).size;
+  updateDownloads();
+}
+
+function invoiceRegister() {
+  const byInvoice = new Map();
+  for (const order of report?.orders ?? []) {
+    for (const invoice of order.invoices) {
+      if (!byInvoice.has(invoice.invoiceId)) {
+        byInvoice.set(invoice.invoiceId, {
+          invoiceId: invoice.invoiceId, purchaseOrders: new Set(), receipts: new Set(),
+          statuses: new Set(), quantityKg: 0, valuePaise: 0,
+        });
+      }
+      const entry = byInvoice.get(invoice.invoiceId);
+      entry.purchaseOrders.add(order.poNumber);
+      entry.receipts.add(order.receiptId);
+      entry.statuses.add(invoice.status);
+      entry.quantityKg += invoice.quantityKg;
+      entry.valuePaise += invoice.valuePaise;
+    }
+  }
+  return [...byInvoice.values()].map(entry => ({
+    ...entry,
+    purchaseOrders: [...entry.purchaseOrders].join(', '),
+    receiptCount: entry.receipts.size,
+    status: entry.statuses.size === 1 ? [...entry.statuses][0] : 'Mixed',
+  }));
+}
+
+function updateDownloads() {
+  const visibleCount = { orders: visibleOrders.length, invoices: invoiceRows.length, payments: paymentRows.length };
+  const exportKind = exportView[activeView];
+  $('#download').disabled = !exportKind || !visibleCount[exportKind];
+  const allOrders = report?.orders ?? [];
+  const invoiceCount = allOrders.some(order => order.invoices.length > 0);
+  document.querySelectorAll('[data-export]').forEach(button => {
+    button.disabled = button.dataset.export === 'orders' ? !allOrders.length : !invoiceCount;
+  });
+}
+
+function paymentBadge(status) {
+  const color = ['Paid', 'Processing'].includes(status) ? status.toLowerCase() : 'pending';
+  return `<span class="status ${color}">${status}</span>`;
+}
+
+function renderInvoices() {
+  const all = invoiceRegister();
+  const query = $('#invoice-search').value.trim().toLowerCase();
+  const paymentStatus = $('#payment-filter').value;
+  invoiceRows = all.filter(invoice => [invoice.invoiceId, invoice.purchaseOrders].some(value => value.toLowerCase().includes(query)));
+  paymentRows = all.filter(invoice => !paymentStatus || invoice.status === paymentStatus);
+  $('#invoice-rows').innerHTML = invoiceRows.map(invoice => `<tr>
+    <td class="po">${escapeHtml(invoice.invoiceId)}</td><td>${escapeHtml(invoice.purchaseOrders)}</td>
+    <td>${invoice.receiptCount}</td><td>${formatKg(invoice.quantityKg)}</td>
+    <td>${money.format(invoice.valuePaise / 100)}</td><td>${paymentBadge(invoice.status)}</td>
+  </tr>`).join('') || '<tr><td colspan="6">No invoices to show.</td></tr>';
+  $('#payment-rows').innerHTML = paymentRows.map(invoice => `<tr>
+    <td class="po">${escapeHtml(invoice.invoiceId)}</td><td>${escapeHtml(invoice.purchaseOrders)}</td>
+    <td>${money.format(invoice.valuePaise / 100)}</td><td>${paymentBadge(invoice.status)}</td>
+  </tr>`).join('') || '<tr><td colspan="4">No payments to show.</td></tr>';
+  $('#invoice-count').textContent = `Showing ${invoiceRows.length} of ${all.length} invoices`;
+  $('#payment-count').textContent = `Showing ${paymentRows.length} of ${all.length} invoices`;
+  const paid = all.filter(invoice => invoice.status === 'Paid');
+  const inProgress = all.filter(invoice => openStatuses.includes(invoice.status));
+  const other = all.filter(invoice => ['Unknown', 'Mixed'].includes(invoice.status));
+  $('#payment-metrics').innerHTML = [
+    ['Total invoice value', all], ['Paid', paid], ['Pending or in progress', inProgress], ['Unknown or mixed', other],
+  ].map(([label, entries]) => `<article class="metric">
+    <div class="metric-label">${label}</div><strong>${report ? money.format(invoiceValue(entries) / 100) : '—'}</strong>
+    <footer>${entries.length} ${entries.length === 1 ? 'invoice' : 'invoices'}</footer>
+  </article>`).join('');
+  updateDownloads();
 }
 
 function renderChart(data) {
@@ -115,9 +202,11 @@ function renderReport(data) {
   $('.periods .date').textContent = data ? `${fullDate(data.from)} – ${fullDate(data.to)}` : 'Reporting dates';
   renderChart(data);
   renderOrders();
+  renderInvoices();
 }
 
 async function loadReport(days) {
+  selectedDays = days;
   activeRequest?.abort();
   const request = new AbortController();
   activeRequest = request;
@@ -127,7 +216,9 @@ async function loadReport(days) {
   $('.sync').textContent = 'Loading report…';
 
   try {
-    const response = await fetch(`/api/orders?days=${days}`, { signal: request.signal });
+    const query = new URLSearchParams({ days });
+    if (selectedVendorId) query.set('vendorId', selectedVendorId);
+    const response = await fetch(`/api/orders?${query}`, { signal: request.signal });
     if (response.status === 401) {
       location.assign('/login');
       return;
@@ -136,7 +227,13 @@ async function loadReport(days) {
     if (!response.ok) throw new Error(data.error);
     if (request.signal.aborted) return;
 
+    data.orders.sort((first, second) => second.receivedDate.localeCompare(first.receivedDate));
     report = data;
+    selectedVendorId = data.vendorId;
+    const picker = $('#vendor-switch');
+    picker.replaceChildren(...data.availableVendors.map(vendor => new Option(vendor.vendorName, vendor.vendorId)));
+    picker.value = selectedVendorId;
+    picker.closest('label').hidden = data.availableVendors.length < 2;
     $('#vendor-name').textContent = data.vendorName;
     $('#vendor-id').textContent = `Vendor ID · ${data.vendorId}`;
     $('.sync').textContent = data.source === 'sap' ? 'Source: SAP portal' : 'Sample data';
@@ -179,20 +276,40 @@ function csvCell(value) {
   return '"' + safe.replaceAll('"', '""') + '"';
 }
 
-$('#download').onclick = () => {
-  const data = visibleOrders.map(order => [
-    order.poNumber, order.receiptId, order.receivedDate, order.sentKg, order.acceptedKg,
-    order.rejectedKg, order.invoices.length ? invoiceQuantity(order.invoices) : '',
-    order.invoices.length ? invoiceValue(order.invoices) / 100 : '', orderStatus(order),
-  ]);
-  const csv = [columns, ...data].map(row => row.map(csvCell).join(',')).join('\r\n');
+function exportCsv(kind, useVisible = false) {
+  const invoiceColumns = ['Invoice number', 'Purchase orders', 'Receipts', 'Invoice kg', 'Invoice value (INR)', 'Payment status'];
+  const paymentColumns = ['Invoice number', 'Purchase orders', 'Invoice value (INR)', 'Payment status'];
+  const allInvoices = invoiceRegister();
+  const invoiceData = useVisible ? invoiceRows : allInvoices;
+  const paymentData = useVisible ? paymentRows : allInvoices;
+  const ordersData = useVisible && activeView === 'Purchase orders' ? visibleOrders : report.orders;
+  const files = {
+    orders: [columns, ordersData.map(order => [
+      order.poNumber, order.receiptId, order.receivedDate, order.sentKg, order.acceptedKg,
+      order.rejectedKg, order.invoices.length ? invoiceQuantity(order.invoices) : '',
+      order.invoices.length ? invoiceValue(order.invoices) / 100 : '', orderStatus(order),
+    ])],
+    invoices: [invoiceColumns, invoiceData.map(invoice => [
+      invoice.invoiceId, invoice.purchaseOrders, invoice.receiptCount, invoice.quantityKg, invoice.valuePaise / 100, invoice.status,
+    ])],
+    payments: [paymentColumns, paymentData.map(invoice => [
+      invoice.invoiceId, invoice.purchaseOrders, invoice.valuePaise / 100, invoice.status,
+    ])],
+  };
+  const [head, data] = files[kind];
+  const csv = [head, ...data].map(row => row.map(csvCell).join(',')).join('\r\n');
   const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'licious-vendor-orders.csv';
+  link.download = `licious-${kind}-${report.from}-${report.to}.csv`;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-};
+}
+
+$('#download').onclick = () => exportCsv(exportView[activeView], true);
+document.querySelectorAll('[data-export]').forEach(button => {
+  button.onclick = () => exportCsv(button.dataset.export);
+});
 
 $('#search').addEventListener('input', renderOrders);
 $('#rows').addEventListener('click', event => {
@@ -210,16 +327,44 @@ document.querySelectorAll('.periods [data-days]').forEach(button => {
   };
 });
 
+function showView() {
+  activeView = Object.keys(views).find(view => `#${views[view][0]}` === location.hash) ?? 'Overview';
+  const overview = activeView === 'Overview';
+  const purchase = activeView === 'Purchase orders';
+  const documents = activeView === 'Documents';
+  $('#crumb').textContent = activeView;
+  $('#title').textContent = activeView;
+  $('#view-description').textContent = views[activeView][1];
+  $('#period-heading').textContent = overview ? 'Performance overview' : 'Reporting period';
+  $('.period-label').hidden = !overview;
+  $('#overview-metrics').hidden = !overview;
+  $('#overview-panels').hidden = !overview;
+  $('#purchase-view').hidden = !overview && !purchase;
+  $('#purchase-view .table-actions').hidden = overview;
+  $('#all-orders').hidden = !overview;
+  $('#orders-heading').textContent = overview ? 'Recently received orders' : 'Received purchase orders';
+  $('#orders-description').textContent = 'Purchase orders received at Licious facilities';
+  $('#invoice-view').hidden = activeView !== 'Invoices';
+  $('#payment-view').hidden = activeView !== 'Payments';
+  $('#document-view').hidden = !documents;
+  $('#download').hidden = documents;
+  document.querySelectorAll('nav button').forEach(tab => {
+    const selected = tab.dataset.view === activeView;
+    tab.classList.toggle('active', selected);
+    if (selected) tab.setAttribute('aria-current', 'page');
+    else tab.removeAttribute('aria-current');
+  });
+  renderOrders();
+  renderInvoices();
+  window.scrollTo(0, 0);
+}
+
 document.querySelectorAll('nav button,[data-link]').forEach(button => {
-  button.onclick = () => {
-    const view = button.dataset.view || button.dataset.link;
-    document.querySelectorAll('nav button').forEach(tab => tab.classList.toggle('active', tab.dataset.view === view));
-    $('#crumb').textContent = view;
-    $('#title').textContent = view;
-    const section = { Payments: '.payment', 'Purchase orders': '.orders', Invoices: '.orders' }[view];
-    if (section) $(section).scrollIntoView({ block: 'start', behavior: 'smooth' });
-  };
+  const view = button.dataset.view ?? button.dataset.link;
+  button.setAttribute('aria-label', view);
+  button.onclick = () => { location.hash = views[view][0]; };
 });
+window.addEventListener('hashchange', showView);
 
 const filter = document.createElement('select');
 filter.className = 'filter';
@@ -231,5 +376,22 @@ filter.onchange = () => {
   paymentFilter = filter.value;
   renderOrders();
 };
+const paymentDropdown = $('#payment-filter');
+for (const [index, label] of ['All statuses', ...paymentStatuses, 'Mixed'].entries()) {
+  paymentDropdown.append(new Option(label, index ? label : ''));
+}
+paymentDropdown.onchange = renderInvoices;
+$('#invoice-search').addEventListener('input', renderInvoices);
 
-loadReport(30);
+$('#vendor-switch').addEventListener('change', event => {
+  selectedVendorId = event.target.value;
+  $('#search').value = '';
+  filter.value = '';
+  paymentFilter = '';
+  $('#invoice-search').value = '';
+  paymentDropdown.value = '';
+  loadReport(selectedDays);
+});
+
+showView();
+loadReport(selectedDays);

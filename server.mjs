@@ -1,8 +1,9 @@
 import { createServer } from 'node:http';
-import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
+import { deleteSession, findSession, pruneSessions, saveSession, sessionKey } from './sessions.mjs';
 
 try {
   process.loadEnvFile(fileURLToPath(new URL('.env', import.meta.url)));
@@ -10,7 +11,7 @@ try {
   if (error.code !== 'ENOENT') throw error;
 }
 
-const { getOrders, isReportingPeriod } = await import('./orders.mjs');
+const { demoVendors, getOrders, isReportingPeriod, sapMode, sapVendor } = await import('./orders.mjs');
 
 const email = process.env.VENDOR_EMAIL?.trim().toLowerCase();
 const password = process.env.VENDOR_PASSWORD;
@@ -20,11 +21,28 @@ if (!email || !password || Buffer.byteLength(password) > 1024) {
 }
 
 const deriveKey = promisify(scrypt);
-const salt = randomBytes(32);
-const passwordKey = await deriveKey(password, salt, 32);
+async function makeAccount(accountEmail, secret, vendors) {
+  const salt = createHmac('sha256', sessionKey).update('password-salt:' + accountEmail).digest();
+  const passwordKey = await deriveKey(secret, salt, 32);
+  const scope = JSON.stringify([sapMode, vendors.map(vendor => vendor.vendorId)]);
+  const version = createHmac('sha256', sessionKey).update(passwordKey).update(scope).digest('hex');
+  return { email: accountEmail, salt, passwordKey, vendors, version };
+}
+
+const primaryAccount = await makeAccount(email, password, sapMode ? [sapVendor] : demoVendors);
+const accounts = new Map([[email, primaryAccount]]);
+if (!sapMode) {
+  for (const vendor of demoVendors.slice(1)) {
+    const secret = process.env[vendor.passwordSetting];
+    if (!secret) continue;
+    if (accounts.has(vendor.email) || Buffer.byteLength(secret) > 1024) {
+      throw new Error('Invalid demo vendor account configuration.');
+    }
+    accounts.set(vendor.email, await makeAccount(vendor.email, secret, [vendor]));
+  }
+}
 const sessionLifetime = 8 * 60 * 60 * 1000;
 const attemptWindow = 15 * 60 * 1000;
-const sessions = new Map();
 const attempts = new Map();
 
 const files = new Map(await Promise.all([
@@ -78,9 +96,10 @@ async function readForm(req) {
   return new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
 }
 
+pruneSessions();
 setInterval(() => {
   const now = Date.now();
-  for (const [key, expiry] of sessions) if (expiry <= now) sessions.delete(key);
+  pruneSessions();
   for (const [key, entry] of attempts) if (entry.until <= now) attempts.delete(key);
 }, 60_000).unref();
 
@@ -92,7 +111,7 @@ const server = createServer(async (req, res) => {
     const url = new URL(req.url, `http://${host}`);
     const { pathname: path } = url;
     const token = /(?:^|;\s*)vendor_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie ?? '')?.[1];
-    const signedIn = (sessions.get(token) ?? 0) > Date.now();
+    const signedInAccount = findSession(token, accounts);
     const method = req.method;
 
     if (method === 'POST' && (path === '/login' || path === '/logout')) {
@@ -104,10 +123,10 @@ const server = createServer(async (req, res) => {
       }
 
       if (path === '/logout') {
-        sessions.delete(token);
+        deleteSession(token);
         return redirect(res, '/login', { 'Set-Cookie': cookie('', 0) });
       }
-      if (signedIn) return redirect(res, '/');
+      if (signedInAccount) return redirect(res, '/');
 
       const type = req.headers['content-type']?.split(';')[0];
       if (type !== 'application/x-www-form-urlencoded') return send(res, 415, 'Invalid form format.');
@@ -128,35 +147,42 @@ const server = createServer(async (req, res) => {
       if (!form) return send(res, 413, 'Form is too large.', { Connection: 'close' });
 
       const candidate = form.get('password') ?? '';
+      const account = accounts.get(form.get('email')?.trim().toLowerCase());
+      const { salt, passwordKey } = account ?? primaryAccount;
       const candidateKey = await deriveKey(candidate, salt, 32);
-      const emailMatches = form.get('email')?.trim().toLowerCase() === email;
-      if (!timingSafeEqual(candidateKey, passwordKey) || !emailMatches) {
+      if (!timingSafeEqual(candidateKey, passwordKey) || !account) {
         return showLogin(res, 401, 'The email or password is incorrect.');
       }
 
       attempts.delete(address);
-      sessions.delete(token);
+      deleteSession(token);
       const newToken = randomBytes(32).toString('hex');
-      sessions.set(newToken, Date.now() + sessionLifetime);
+      saveSession(newToken, account, Date.now() + sessionLifetime);
       return redirect(res, '/', { 'Set-Cookie': cookie(newToken, sessionLifetime / 1000) });
     }
 
     if (method !== 'GET') return send(res, 405, 'Method not allowed.');
-    if (path === '/login') return signedIn ? redirect(res, '/') : showLogin(res);
-    if (path === '/' && !signedIn) return redirect(res, '/login');
-    if (path === '/app.js' && !signedIn) return send(res, 401, 'Sign in required.');
+    if (path === '/login') return signedInAccount ? redirect(res, '/') : showLogin(res);
+    if (path === '/' && !signedInAccount) return redirect(res, '/login');
+    if (path === '/app.js' && !signedInAccount) return send(res, 401, 'Sign in required.');
 
     if (path === '/api/orders') {
       const json = { 'Content-Type': 'application/json; charset=utf-8' };
-      if (!signedIn) return send(res, 401, JSON.stringify({ error: 'Sign in required.' }), json);
+      if (!signedInAccount) return send(res, 401, JSON.stringify({ error: 'Sign in required.' }), json);
 
       const days = Number(url.searchParams.get('days') ?? '30');
       if (!isReportingPeriod(days)) {
         return send(res, 400, JSON.stringify({ error: 'Choose 7, 30 or 90 days.' }), json);
       }
 
+      const availableVendors = signedInAccount.vendors.map(({ vendorId, vendorName }) => ({ vendorId, vendorName }));
+      const vendorId = url.searchParams.get('vendorId') ?? availableVendors[0].vendorId;
+      const vendor = availableVendors.find(item => item.vendorId === vendorId);
+      if (!vendor) return send(res, 403, JSON.stringify({ error: 'This account cannot view that vendor.' }), json);
+
       try {
-        return send(res, 200, JSON.stringify(await getOrders(days)), json);
+        const report = await getOrders(days, vendor);
+        return send(res, 200, JSON.stringify({ ...report, availableVendors }), json);
       } catch {
         return send(res, 502, JSON.stringify({ error: 'SAP data is unavailable. Try again in a moment.' }), json);
       }
