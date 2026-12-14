@@ -48,3 +48,8 @@
 .login-card .login-error { padding: 10px; border-radius: 6px; background: var(--pink-soft); color: #a10b32; }
 .sign-out { background: #fff; border: 1px solid var(--border); color: var(--pink); white-space: nowrap; }
 .sign-out:hover { background: var(--pink-soft); }
+
+.report-status { margin: 10px 0; color: var(--muted); }
+.report-status:empty { display: none; }
+.order-link { border: 0; padding: 0; background: none; color: var(--pink); font: inherit; font-weight: 700; cursor: pointer; }
+.order-link:hover { text-decoration: underline; }

@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
+import { getOrders, isReportingPeriod } from './orders.mjs';
 
 const email = process.env.VENDOR_EMAIL?.trim().toLowerCase();
 const password = process.env.VENDOR_PASSWORD;
@@ -36,7 +37,7 @@ function send(res, status, body = '', headers = {}) {
     'Content-Type': 'text/plain; charset=utf-8',
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
-    'Referrer-Policy': 'no-referrer',
+    'Referrer-Policy': 'same-origin',
     'Content-Security-Policy': "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com",
     ...headers,
   });
@@ -80,14 +81,18 @@ const server = createServer(async (req, res) => {
   try {
     const host = req.headers.host;
     if (!hosts.has(host)) return send(res, 400, 'Invalid host.');
-    const path = new URL(req.url, `http://${host}`).pathname;
+    const url = new URL(req.url, `http://${host}`);
+    const { pathname: path } = url;
     const token = /(?:^|;\s*)vendor_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie ?? '')?.[1];
     const signedIn = (sessions.get(token) ?? 0) > Date.now();
     const method = req.method;
 
     if (method === 'POST' && (path === '/login' || path === '/logout')) {
-      if (req.headers.origin !== `http://${host}`) {
-        return send(res, 403, 'Open the portal directly and submit the form again.');
+      const origin = req.headers.origin;
+      const sameOrigin = origin === `http://${host}`
+        || ((!origin || origin === 'null') && req.headers['sec-fetch-site'] === 'same-origin');
+      if (!sameOrigin) {
+        return showLogin(res, 403, 'This form could not be verified. Open a fresh sign-in page and try again.');
       }
 
       if (path === '/logout') {
@@ -132,6 +137,22 @@ const server = createServer(async (req, res) => {
     if (path === '/login') return signedIn ? redirect(res, '/') : showLogin(res);
     if (path === '/' && !signedIn) return redirect(res, '/login');
     if (path === '/app.js' && !signedIn) return send(res, 401, 'Sign in required.');
+
+    if (path === '/api/orders') {
+      const json = { 'Content-Type': 'application/json; charset=utf-8' };
+      if (!signedIn) return send(res, 401, JSON.stringify({ error: 'Sign in required.' }), json);
+
+      const days = Number(url.searchParams.get('days') ?? '30');
+      if (!isReportingPeriod(days)) {
+        return send(res, 400, JSON.stringify({ error: 'Choose 7, 30 or 90 days.' }), json);
+      }
+
+      try {
+        return send(res, 200, JSON.stringify(await getOrders(days)), json);
+      } catch {
+        return send(res, 502, JSON.stringify({ error: 'SAP data is unavailable. Try again in a moment.' }), json);
+      }
+    }
 
     const file = files.get(path);
     if (!file) return send(res, 404, 'Page not found.');
