@@ -12,6 +12,7 @@ try {
 }
 
 const { demoVendors, getOrders, isReportingPeriod, sapMode, sapVendor } = await import('./orders.mjs');
+const { changePurchaseOrder, deliverySlots, listPurchaseOrders, receivedReportRows, WorkflowError } = await import('./purchase-orders.mjs');
 
 const email = process.env.VENDOR_EMAIL?.trim().toLowerCase();
 const password = process.env.VENDOR_PASSWORD;
@@ -21,24 +22,24 @@ if (!email || !password || Buffer.byteLength(password) > 1024) {
 }
 
 const deriveKey = promisify(scrypt);
-async function makeAccount(accountEmail, secret, vendors) {
+async function makeAccount(accountEmail, secret, vendors, role) {
   const salt = createHmac('sha256', sessionKey).update('password-salt:' + accountEmail).digest();
   const passwordKey = await deriveKey(secret, salt, 32);
   const scope = JSON.stringify([sapMode, vendors.map(vendor => vendor.vendorId)]);
   const version = createHmac('sha256', sessionKey).update(passwordKey).update(scope).digest('hex');
-  return { email: accountEmail, salt, passwordKey, vendors, version };
+  return { email: accountEmail, salt, passwordKey, vendors, version, role };
 }
 
-const primaryAccount = await makeAccount(email, password, sapMode ? [sapVendor] : demoVendors);
+const primaryAccount = await makeAccount(email, password, sapMode ? [sapVendor] : demoVendors, 'team');
 const accounts = new Map([[email, primaryAccount]]);
 if (!sapMode) {
-  for (const vendor of demoVendors.slice(1)) {
+  for (const vendor of demoVendors) {
     const secret = process.env[vendor.passwordSetting];
     if (!secret) continue;
     if (accounts.has(vendor.email) || Buffer.byteLength(secret) > 1024) {
       throw new Error('Invalid demo vendor account configuration.');
     }
-    accounts.set(vendor.email, await makeAccount(vendor.email, secret, [vendor]));
+    accounts.set(vendor.email, await makeAccount(vendor.email, secret, [vendor], 'vendor'));
   }
 }
 const sessionLifetime = 8 * 60 * 60 * 1000;
@@ -49,7 +50,9 @@ const files = new Map(await Promise.all([
   ['/', 'index.html', 'text/html; charset=utf-8'],
   ['/login', 'login.html', 'text/html; charset=utf-8'],
   ['/style.css', 'style.css', 'text/css; charset=utf-8'],
+  ['/favicon.svg', 'favicon.svg', 'image/svg+xml'],
   ['/app.js', 'app.js', 'text/javascript; charset=utf-8'],
+  ['/po-workflow.js', 'po-workflow.js', 'text/javascript; charset=utf-8'],
 ].map(async ([path, file, type]) => [
   path, { body: await readFile(new URL(file, import.meta.url), 'utf8'), type },
 ])));
@@ -82,18 +85,18 @@ function showLogin(res, status = 200, error = '', headers = {}) {
   });
 }
 
-async function readForm(req) {
+async function readBody(req, limit) {
   const chunks = [];
   let length = 0;
   for await (const chunk of req.iterator({ destroyOnReturn: false })) {
     length += chunk.length;
-    if (length > 4096) {
+    if (length > limit) {
       req.resume();
       return null;
     }
     chunks.push(chunk);
   }
-  return new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
+  return Buffer.concat(chunks).toString('utf8');
 }
 
 pruneSessions();
@@ -102,6 +105,34 @@ setInterval(() => {
   pruneSessions();
   for (const [key, entry] of attempts) if (entry.until <= now) attempts.delete(key);
 }, 60_000).unref();
+
+async function handlePurchaseOrders(req, res, url, account) {
+  const json = (status, body) => send(res, status, JSON.stringify(body), { 'Content-Type': 'application/json; charset=utf-8' });
+  if (!account) return json(401, { error: 'Sign in required.' });
+  if (sapMode) return json(503, { error: 'Purchase order and inward updates are pending the SAP write connection.' });
+  const vendorId = url.searchParams.get('vendorId') ?? account.vendors[0].vendorId;
+  const vendor = account.vendors.find(item => item.vendorId === vendorId);
+  if (!vendor) return json(403, { error: 'This account cannot view that vendor.' });
+  if (req.method === 'GET') {
+    return json(200, { vendorId, vendorName: vendor.vendorName, role: account.role, deliverySlots,
+      orders: listPurchaseOrders(vendorId) });
+  }
+  if (req.method !== 'POST') return json(405, { error: 'Method not allowed.' });
+  if (req.headers.origin !== url.origin || req.headers['content-type']?.split(';')[0] !== 'application/json') {
+    return json(403, { error: 'Open a fresh portal page and try again.' });
+  }
+
+  const body = await readBody(req, 16_384);
+  if (body === null) return json(413, { error: 'The order form is too large.' });
+  try {
+    const order = changePurchaseOrder(account, vendorId, JSON.parse(body));
+    return json(200, { order });
+  } catch (error) {
+    if (error instanceof WorkflowError) return json(error.status, { error: error.message });
+    if (error instanceof SyntaxError) return json(400, { error: 'Invalid order form.' });
+    throw error;
+  }
+}
 
 const hosts = new Set([`localhost:${port}`, `127.0.0.1:${port}`]);
 const server = createServer(async (req, res) => {
@@ -143,9 +174,10 @@ const server = createServer(async (req, res) => {
         });
       }
       entry.count += 1;
-      const form = await readForm(req);
-      if (!form) return send(res, 413, 'Form is too large.', { Connection: 'close' });
+      const body = await readBody(req, 4096);
+      if (body === null) return send(res, 413, 'Form is too large.', { Connection: 'close' });
 
+      const form = new URLSearchParams(body);
       const candidate = form.get('password') ?? '';
       const account = accounts.get(form.get('email')?.trim().toLowerCase());
       const { salt, passwordKey } = account ?? primaryAccount;
@@ -161,10 +193,15 @@ const server = createServer(async (req, res) => {
       return redirect(res, '/', { 'Set-Cookie': cookie(newToken, sessionLifetime / 1000) });
     }
 
+    if (path === '/api/purchase-orders') {
+      await handlePurchaseOrders(req, res, url, signedInAccount);
+      return;
+    }
+
     if (method !== 'GET') return send(res, 405, 'Method not allowed.');
     if (path === '/login') return signedInAccount ? redirect(res, '/') : showLogin(res);
     if (path === '/' && !signedInAccount) return redirect(res, '/login');
-    if (path === '/app.js' && !signedInAccount) return send(res, 401, 'Sign in required.');
+    if (['/app.js', '/po-workflow.js'].includes(path) && !signedInAccount) return send(res, 401, 'Sign in required.');
 
     if (path === '/api/orders') {
       const json = { 'Content-Type': 'application/json; charset=utf-8' };
@@ -182,7 +219,8 @@ const server = createServer(async (req, res) => {
 
       try {
         const report = await getOrders(days, vendor);
-        return send(res, 200, JSON.stringify({ ...report, availableVendors }), json);
+        if (!sapMode) report.orders.push(...receivedReportRows(vendorId, report.from, report.to));
+        return send(res, 200, JSON.stringify({ ...report, availableVendors, demoWorkflow: !sapMode }), json);
       } catch {
         return send(res, 502, JSON.stringify({ error: 'SAP data is unavailable. Try again in a moment.' }), json);
       }

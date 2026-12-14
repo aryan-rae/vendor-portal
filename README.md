@@ -68,3 +68,13 @@ The server sends `GET` with `vendorId`, `from` and `to` as query parameters. The
 - A configured endpoint failure appears as a report error. Sample data is available only when the SAP endpoint setting is absent.
 
 To enable the live connection, confirm the portal's endpoint, service auth mechanism and SAP field mappings. Bearer auth and the receipt allocation schema above are the current integration contract. Live operation has not been validated against an SAP environment.
+
+## Raise and fulfil a demo purchase order
+
+1. Sign in with the primary Licious team account. Choose the vendor in the sidebar, then open **Purchase orders → PO workflow**. Add the delivery location, items, quantities and rates.
+2. Open another browser profile with the vendor's demo login. Acknowledge the PO and choose a delivery date and slot. The weekday comes from the chosen date. Slots use India Standard Time.
+3. On the team account, refresh the workflow and record the inward reference, date and quantity per item. Publish QC by entering the rejected quantity and reason per affected item. The vendor can review accepted and rejected quantities and reasons on the PO.
+4. The portal calculates the payable amount from accepted quantity × PO rate, rounded per line to the nearest paise. After paying outside the portal, enter the payment date and reference. Orders with no payable amount can be closed without payment.
+5. Open **Documents → Proof of delivery** to print or save the completed record as a PDF. It includes the appointment, inward reference, QC results and settlement record.
+
+The Fresh Farms demo login is `freshfarms@example.com` and its local password setting is `DEMO_FRESH_FARMS_PASSWORD`. Additional vendor logins are listed above. The workflow is local and stores its records in SQLite. The portal's read connection to SAP does not provide write operations for PO creation, inward, QC or settlements. The proof generated here is a prototype delivery record.

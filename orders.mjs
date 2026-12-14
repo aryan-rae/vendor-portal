@@ -6,7 +6,7 @@ export const sapVendor = {
 };
 
 export const demoVendors = [
-  { vendorId: 'VEN-20481', vendorName: 'Fresh Farms Co.' },
+  { vendorId: 'VEN-20481', vendorName: 'Fresh Farms Co.', email: 'freshfarms@example.com', passwordSetting: 'DEMO_FRESH_FARMS_PASSWORD' },
   { vendorId: 'VEN-20482', vendorName: 'Dummy Vendor-Protac', email: 'protac@example.com', passwordSetting: 'DEMO_PROTAC_PASSWORD' },
   { vendorId: 'VEN-20483', vendorName: 'Dummy Vendor-Pragathi', email: 'pragathi@example.com', passwordSetting: 'DEMO_PRAGATHI_PASSWORD' },
   { vendorId: 'VEN-20484', vendorName: process.env.DEMO_VENDOR_4_NAME?.trim() || 'Demo Vendor 4', email: 'vendor4@example.com', passwordSetting: 'DEMO_VENDOR_4_PASSWORD' },

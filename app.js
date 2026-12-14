@@ -1,3 +1,5 @@
+import { createPoWorkflow } from './po-workflow.js';
+
 const $ = selector => document.querySelector(selector);
 const quantity = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 3 });
 const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
@@ -13,12 +15,14 @@ let paymentFilter = '';
 let selectedDays = 30;
 let selectedVendorId = '';
 let activeView = 'Overview';
+let demoWorkflow = true;
+let purchaseTab = 'workflow';
 let invoiceRows = [];
 let paymentRows = [];
 
 const views = {
   Overview: ['overview', 'See your recent receipts and invoice activity with Licious.'],
-  'Purchase orders': ['purchase-orders', 'Find received POs and compare sent, accepted and rejected quantities.'],
+  'Purchase orders': ['purchase-orders', 'Raise and track vendor POs from acknowledgement through inward, QC and settlement.'],
   Invoices: ['invoices', 'Review invoice quantities and values against your purchase orders.'],
   Payments: ['payments', 'Track which invoices are paid, processing or still pending.'],
   Documents: ['documents', 'Download reports for your vendor account.'],
@@ -229,6 +233,8 @@ async function loadReport(days) {
 
     data.orders.sort((first, second) => second.receivedDate.localeCompare(first.receivedDate));
     report = data;
+    demoWorkflow = data.demoWorkflow;
+    workflow.setEnabled(demoWorkflow);
     selectedVendorId = data.vendorId;
     const picker = $('#vendor-switch');
     picker.replaceChildren(...data.availableVendors.map(vendor => new Option(vendor.vendorName, vendor.vendorId)));
@@ -239,6 +245,7 @@ async function loadReport(days) {
     $('.sync').textContent = data.source === 'sap' ? 'Source: SAP portal' : 'Sample data';
     $('#source-note').textContent = data.source === 'sap' ? 'Data from the SAP portal' : 'Sample data · SAP portal connection pending';
     $('#report-status').textContent = '';
+    showView({ scroll: false });
     renderReport(data);
   } catch (error) {
     if (request.signal.aborted) return;
@@ -327,27 +334,37 @@ document.querySelectorAll('.periods [data-days]').forEach(button => {
   };
 });
 
-function showView() {
+function showView({ scroll = true } = {}) {
   activeView = Object.keys(views).find(view => `#${views[view][0]}` === location.hash) ?? 'Overview';
   const overview = activeView === 'Overview';
   const purchase = activeView === 'Purchase orders';
   const documents = activeView === 'Documents';
+  const showWorkflow = purchase && demoWorkflow && purchaseTab === 'workflow';
+  $('#purchase-tabs').hidden = !purchase || !demoWorkflow;
+  $('#report-toolbar').hidden = showWorkflow;
+  $('#po-workflow').hidden = !showWorkflow;
+  document.querySelectorAll('[data-purchase-tab]').forEach(button => {
+    button.setAttribute('aria-pressed', String(button.dataset.purchaseTab === purchaseTab));
+  });
+  if (selectedVendorId && (showWorkflow || documents || activeView === 'Payments')) workflow.load(selectedVendorId);
   $('#crumb').textContent = activeView;
   $('#title').textContent = activeView;
-  $('#view-description').textContent = views[activeView][1];
+  $('#view-description').textContent = purchase && !showWorkflow
+    ? 'Find received POs and compare sent, accepted and rejected quantities.'
+    : views[activeView][1];
   $('#period-heading').textContent = overview ? 'Performance overview' : 'Reporting period';
   $('.period-label').hidden = !overview;
   $('#overview-metrics').hidden = !overview;
   $('#overview-panels').hidden = !overview;
-  $('#purchase-view').hidden = !overview && !purchase;
+  $('#purchase-view').hidden = !overview && (!purchase || showWorkflow);
   $('#purchase-view .table-actions').hidden = overview;
   $('#all-orders').hidden = !overview;
   $('#orders-heading').textContent = overview ? 'Recently received orders' : 'Received purchase orders';
   $('#orders-description').textContent = 'Purchase orders received at Licious facilities';
   $('#invoice-view').hidden = activeView !== 'Invoices';
   $('#payment-view').hidden = activeView !== 'Payments';
-  $('#document-view').hidden = !documents;
-  $('#download').hidden = documents;
+  $('#documents-page').hidden = !documents;
+  $('#download').hidden = documents || showWorkflow;
   document.querySelectorAll('nav button').forEach(tab => {
     const selected = tab.dataset.view === activeView;
     tab.classList.toggle('active', selected);
@@ -356,7 +373,7 @@ function showView() {
   });
   renderOrders();
   renderInvoices();
-  window.scrollTo(0, 0);
+  if (scroll) window.scrollTo(0, 0);
 }
 
 document.querySelectorAll('nav button,[data-link]').forEach(button => {
@@ -364,7 +381,13 @@ document.querySelectorAll('nav button,[data-link]').forEach(button => {
   button.setAttribute('aria-label', view);
   button.onclick = () => { location.hash = views[view][0]; };
 });
-window.addEventListener('hashchange', showView);
+window.addEventListener('hashchange', () => showView());
+document.querySelectorAll('[data-purchase-tab]').forEach(button => {
+  button.onclick = () => {
+    purchaseTab = button.dataset.purchaseTab;
+    showView({ scroll: false });
+  };
+});
 
 const filter = document.createElement('select');
 filter.className = 'filter';
@@ -383,8 +406,11 @@ for (const [index, label] of ['All statuses', ...paymentStatuses, 'Mixed'].entri
 paymentDropdown.onchange = renderInvoices;
 $('#invoice-search').addEventListener('input', renderInvoices);
 
+const workflow = createPoWorkflow({ onInwardChange: () => loadReport(selectedDays) });
+
 $('#vendor-switch').addEventListener('change', event => {
   selectedVendorId = event.target.value;
+  if (demoWorkflow) workflow.load(selectedVendorId);
   $('#search').value = '';
   filter.value = '';
   paymentFilter = '';

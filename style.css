@@ -73,3 +73,42 @@
 .report-list p { margin: 5px 0 0; font-size: 12px; color: var(--muted); }
 .report-list .download { flex: 0 0 auto; font-size: 11px; }
 .download:disabled { opacity: .5; cursor: not-allowed; }
+
+.purchase-tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+.purchase-tabs button { padding: 8px 14px; border: 1px solid var(--border); border-radius: 6px; background: #fff; color: var(--ink); font: inherit; font-weight: 700; }
+.purchase-tabs button[aria-pressed="true"] { color: var(--pink); border-color: #e4a4b5; background: var(--pink-soft); }
+.workflow-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.workflow-primary { border: 1px solid var(--pink); border-radius: 6px; background: var(--pink); color: #fff; padding: 9px 14px; font: inherit; font-weight: 700; }
+.workflow-primary:hover { background: #b50f3a; }
+.workflow-primary:disabled { opacity: .6; cursor: wait; }
+.workflow-status { padding: 0 20px; color: var(--muted); }
+.workflow-status:empty, .workflow-error:empty { display: none; }
+.workflow-extra { margin-top: 16px; }
+.workflow-dialog { width: min(870px, calc(100vw - 24px)); max-height: 88vh; overflow: auto; }
+.workflow-dialog h2 { margin: 0 30px 14px 0; font-size: 21px; }
+.workflow-form, .po-items { display: grid; gap: 12px; }
+.workflow-form label { display: grid; gap: 5px; font-weight: 700; min-width: 0; }
+.workflow-form input, .workflow-form select, .workflow-form textarea { width: 100%; min-height: 38px; padding: 8px; border: 1px solid #cfd1d4; border-radius: 5px; font: inherit; }
+.workflow-form label small { font-weight: 400; color: var(--muted); }
+.workflow-form .workflow-primary, .workflow-form .order-link { justify-self: start; }
+.workflow-error { color: #a10b32; }
+.po-line { display: grid; grid-template-columns: 2fr 1fr 1fr auto; align-items: end; gap: 8px; }
+.po-line button { min-height: 38px; background: #fff; color: var(--pink); border: 1px solid var(--border); border-radius: 5px; }
+.po-fields, .po-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.po-summary { margin: 14px 0; }
+.po-summary p { margin: 0; line-height: 1.6; }
+.po-detail-table { margin-bottom: 14px; }
+.qc-line { min-width: 0; border: 1px solid var(--border); border-radius: 6px; }
+.proof-heading { border-bottom: 1px solid var(--border); margin-bottom: 12px; }
+.proof-heading p { margin: 8px 0; }
+@media (max-width: 600px) {
+  .po-line { grid-template-columns: 1fr 1fr auto; }
+  .po-line label:first-child { grid-column: 1 / -1; }
+  .po-fields, .po-summary { grid-template-columns: 1fr; }
+}
+@media print {
+  body:has(#print-proof:not([hidden])) > :not(#print-proof) { display: none !important; }
+  #print-proof { color: #111; }
+  #print-proof .table-wrap { overflow: visible; }
+  #print-proof td { white-space: normal; }
+}
