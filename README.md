@@ -20,7 +20,7 @@ In demo mode, the primary account can switch between the sample vendors in the s
 - **Purchase orders** lists received POs with a search, payment status filter and receipt details.
 - **Invoices** lists unique invoices with their associated POs, quantities and values.
 - **Payments** shows invoice values grouped by settlement status and a filterable list of invoices.
-- **Documents** offers separate purchase order, invoice and payment CSV exports.
+- **Documents** contains vendor files, POD submissions, and separate purchase order, invoice and payment CSV exports.
 - The vendor and 7, 30 or 90 day period apply across all five views.
 
 | Optional demo login | Local password setting |
@@ -75,6 +75,13 @@ To enable the live connection, confirm the portal's endpoint, service auth mecha
 2. Open another browser profile with the vendor's demo login. Acknowledge the PO and choose a delivery date and slot. The weekday comes from the chosen date. Slots use India Standard Time.
 3. On the team account, refresh the workflow and record the inward reference, date and quantity per item. Publish QC by entering the rejected quantity and reason per affected item. The vendor can review accepted and rejected quantities and reasons on the PO.
 4. The portal calculates the payable amount from accepted quantity × PO rate, rounded per line to the nearest paise. After paying outside the portal, enter the payment date and reference. Orders with no payable amount can be closed without payment.
-5. Open **Documents → Proof of delivery** to print or save the completed record as a PDF. It includes the appointment, inward reference, QC results and settlement record.
+5. The vendor opens **Payments → PO settlements** and acknowledges a recorded payment. The team can see the acknowledgement timestamp. Acknowledgement does not change the recorded amount.
+6. After settlement, the vendor opens **Documents → Proof of delivery** and uploads the POD. The team downloads and approves it or returns it with a reason. The vendor can resubmit returned proof and both sides retain access to prior submissions. The portal can also print a delivery summary with the appointment, inward, QC and settlement details.
 
-The Fresh Farms demo login is `freshfarms@example.com` and its local password setting is `DEMO_FRESH_FARMS_PASSWORD`. Additional vendor logins are listed above. The workflow is local and stores its records in SQLite. The portal's read connection to SAP does not provide write operations for PO creation, inward, QC or settlements. The proof generated here is a prototype delivery record.
+The Fresh Farms demo login is `freshfarms@example.com` and its local password setting is `DEMO_FRESH_FARMS_PASSWORD`. Additional vendor logins are listed above. The workflow is local and stores its records in SQLite. The portal's read connection to SAP does not provide write operations for PO creation, inward, QC or settlements. The printable delivery summary is a prototype record. The submitted POD is stored separately.
+
+## Vendor document library
+
+Open **Documents → Vendor documents** and select the vendor. Either account can upload and download files within its vendor scope. The library supports GST registration with an optional GSTIN, PAN, FSSAI licence, registration documents, bank proof, agreements, insurance, quality certificates, permits, commercial documents and other documents. These are filing categories. Requirements depend on the vendor and onboarding policy.
+
+Uploads accept PDF, JPG and PNG files up to 5 MB. Use sample files in this preview. Uploaded files and their metadata are stored in the local SQLite database. Connecting to the production document system is pending.

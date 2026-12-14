@@ -27,7 +27,7 @@ const insert = db.prepare(`
 `);
 const update = db.prepare(`
   UPDATE purchase_orders SET status = ?, details = ?
-  WHERE id = ? AND vendor_id = ? AND status = ?
+  WHERE id = ? AND vendor_id = ? AND status = ? AND details = ?
   RETURNING *
 `);
 
@@ -83,6 +83,11 @@ function toOrder(row) {
     status: row.status, ...JSON.parse(row.details) };
 }
 
+export function getPurchaseOrder(vendorId, id) {
+  const row = find.get(id, vendorId);
+  return row ? toOrder(row) : undefined;
+}
+
 export function listPurchaseOrders(vendorId) {
   return list.all(vendorId).map(toOrder);
 }
@@ -93,6 +98,7 @@ const actionsByStatus = {
   receive: { role: 'team', from: 'scheduled', to: 'received' },
   qc: { role: 'team', from: 'received', to: 'qc_published' },
   settle: { role: 'team', from: 'qc_published', to: 'settled' },
+  acknowledge_payment: { role: 'vendor', from: 'settled', to: 'settled' },
 };
 
 export function changePurchaseOrder({ role, email }, vendorId, data) {
@@ -168,6 +174,10 @@ export function changePurchaseOrder({ role, email }, vendorId, data) {
       };
     });
     details.qc = { items, publishedAt: now.toISOString(), totalPayablePaise: items.reduce((sum, item) => sum + item.payablePaise, 0) };
+  } else if (data.action === 'acknowledge_payment') {
+    if (!details.settlement?.amountPaise) throw new WorkflowError('This PO has no payment to acknowledge.', 409);
+    if (details.settlement.acknowledgedAt) return toOrder(row);
+    details.settlement.acknowledgedAt = now.toISOString();
   } else {
     const amountPaise = details.qc.totalPayablePaise;
     const paymentDate = amountPaise ? date(data.paymentDate) : null;
@@ -182,7 +192,7 @@ export function changePurchaseOrder({ role, email }, vendorId, data) {
     };
   }
 
-  const changed = update.get(transition.to, JSON.stringify(details), row.id, vendorId, transition.from);
+  const changed = update.get(transition.to, JSON.stringify(details), row.id, vendorId, transition.from, row.details);
   if (!changed) throw new WorkflowError('This order has already changed. Reload to see its current status.', 409);
   return toOrder(changed);
 }

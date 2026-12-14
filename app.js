@@ -1,4 +1,5 @@
 import { createPoWorkflow } from './po-workflow.js';
+import { createVendorLibrary } from './vendor-documents.js';
 
 const $ = selector => document.querySelector(selector);
 const quantity = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 3 });
@@ -25,7 +26,7 @@ const views = {
   'Purchase orders': ['purchase-orders', 'Raise and track vendor POs from acknowledgement through inward, QC and settlement.'],
   Invoices: ['invoices', 'Review invoice quantities and values against your purchase orders.'],
   Payments: ['payments', 'Track which invoices are paid, processing or still pending.'],
-  Documents: ['documents', 'Download reports for your vendor account.'],
+  Documents: ['documents', 'Manage vendor documents, delivery proofs and reports.'],
 };
 const exportView = { Overview: 'orders', 'Purchase orders': 'orders', Invoices: 'invoices', Payments: 'payments' };
 const openStatuses = ['Processing', 'Pending', 'Partially paid'];
@@ -347,6 +348,7 @@ function showView({ scroll = true } = {}) {
     button.setAttribute('aria-pressed', String(button.dataset.purchaseTab === purchaseTab));
   });
   if (selectedVendorId && (showWorkflow || documents || activeView === 'Payments')) workflow.load(selectedVendorId);
+  if (documents && selectedVendorId) library.load(selectedVendorId, demoWorkflow);
   $('#crumb').textContent = activeView;
   $('#title').textContent = activeView;
   $('#view-description').textContent = purchase && !showWorkflow
@@ -406,11 +408,13 @@ for (const [index, label] of ['All statuses', ...paymentStatuses, 'Mixed'].entri
 paymentDropdown.onchange = renderInvoices;
 $('#invoice-search').addEventListener('input', renderInvoices);
 
+const library = createVendorLibrary();
 const workflow = createPoWorkflow({ onInwardChange: () => loadReport(selectedDays) });
 
 $('#vendor-switch').addEventListener('change', event => {
   selectedVendorId = event.target.value;
   if (demoWorkflow) workflow.load(selectedVendorId);
+  if (activeView === 'Documents') library.load(selectedVendorId, demoWorkflow);
   $('#search').value = '';
   filter.value = '';
   paymentFilter = '';

@@ -12,7 +12,9 @@ try {
 }
 
 const { demoVendors, getOrders, isReportingPeriod, sapMode, sapVendor } = await import('./orders.mjs');
-const { changePurchaseOrder, deliverySlots, listPurchaseOrders, receivedReportRows, WorkflowError } = await import('./purchase-orders.mjs');
+const { changePurchaseOrder, deliverySlots, getPurchaseOrder, listPurchaseOrders, receivedReportRows, WorkflowError } = await import('./purchase-orders.mjs');
+const { categories, downloadPod, downloadVendorDocument, listVendorDocuments, maxFileBytes, podsForVendor,
+  reviewPod, submitPod, uploadVendorDocument, validateDocument } = await import('./vendor-documents.mjs');
 
 const email = process.env.VENDOR_EMAIL?.trim().toLowerCase();
 const password = process.env.VENDOR_PASSWORD;
@@ -53,6 +55,7 @@ const files = new Map(await Promise.all([
   ['/favicon.svg', 'favicon.svg', 'image/svg+xml'],
   ['/app.js', 'app.js', 'text/javascript; charset=utf-8'],
   ['/po-workflow.js', 'po-workflow.js', 'text/javascript; charset=utf-8'],
+  ['/vendor-documents.js', 'vendor-documents.js', 'text/javascript; charset=utf-8'],
 ].map(async ([path, file, type]) => [
   path, { body: await readFile(new URL(file, import.meta.url), 'utf8'), type },
 ])));
@@ -71,6 +74,19 @@ function send(res, status, body = '', headers = {}) {
     ...headers,
   });
   res.end(body);
+}
+
+function sendJson(res, status, body) {
+  return send(res, status, JSON.stringify(body), { 'Content-Type': 'application/json; charset=utf-8' });
+}
+
+function scopeVendor(url, account) {
+  const vendorId = url.searchParams.get('vendorId') ?? account.vendors[0].vendorId;
+  return account.vendors.find(item => item.vendorId === vendorId);
+}
+
+function safeId(value) {
+  return Number.isSafeInteger(value) && value > 0;
 }
 
 function redirect(res, path, headers) {
@@ -96,7 +112,7 @@ async function readBody(req, limit) {
     }
     chunks.push(chunk);
   }
-  return Buffer.concat(chunks).toString('utf8');
+  return Buffer.concat(chunks);
 }
 
 pruneSessions();
@@ -107,15 +123,16 @@ setInterval(() => {
 }, 60_000).unref();
 
 async function handlePurchaseOrders(req, res, url, account) {
-  const json = (status, body) => send(res, status, JSON.stringify(body), { 'Content-Type': 'application/json; charset=utf-8' });
+  const json = (status, body) => sendJson(res, status, body);
   if (!account) return json(401, { error: 'Sign in required.' });
   if (sapMode) return json(503, { error: 'Purchase order and inward updates are pending the SAP write connection.' });
-  const vendorId = url.searchParams.get('vendorId') ?? account.vendors[0].vendorId;
-  const vendor = account.vendors.find(item => item.vendorId === vendorId);
+  const vendor = scopeVendor(url, account);
   if (!vendor) return json(403, { error: 'This account cannot view that vendor.' });
+  const { vendorId, vendorName } = vendor;
   if (req.method === 'GET') {
-    return json(200, { vendorId, vendorName: vendor.vendorName, role: account.role, deliverySlots,
-      orders: listPurchaseOrders(vendorId) });
+    const pods = podsForVendor(vendorId);
+    const orders = listPurchaseOrders(vendorId).map(order => ({ ...order, pods: pods.get(order.id) ?? [] }));
+    return json(200, { vendorId, vendorName, role: account.role, deliverySlots, orders });
   }
   if (req.method !== 'POST') return json(405, { error: 'Method not allowed.' });
   if (req.headers.origin !== url.origin || req.headers['content-type']?.split(';')[0] !== 'application/json') {
@@ -125,11 +142,90 @@ async function handlePurchaseOrders(req, res, url, account) {
   const body = await readBody(req, 16_384);
   if (body === null) return json(413, { error: 'The order form is too large.' });
   try {
-    const order = changePurchaseOrder(account, vendorId, JSON.parse(body));
-    return json(200, { order });
+    const data = JSON.parse(body);
+    if (data?.action === 'review_pod') {
+      if (account.role !== 'team') return json(403, { error: 'Only the Licious team can review a POD.' });
+      if (!safeId(data.id)) return json(400, { error: 'Choose a purchase order.' });
+      const order = getPurchaseOrder(vendorId, data.id);
+      if (!order) return json(404, { error: 'Purchase order not found.' });
+      const pods = reviewPod(vendorId, order.id, data.podId, data.decision, data.note);
+      return json(200, { order: { ...order, pods } });
+    }
+    const order = changePurchaseOrder(account, vendorId, data);
+    return json(200, { order: { ...order, pods: podsForVendor(vendorId).get(order.id) ?? [] } });
   } catch (error) {
     if (error instanceof WorkflowError) return json(error.status, { error: error.message });
     if (error instanceof SyntaxError) return json(400, { error: 'Invalid order form.' });
+    throw error;
+  }
+}
+
+async function parseUpload(req, origin) {
+  const type = req.headers['content-type'] ?? '';
+  if (req.headers.origin !== origin || !type.startsWith('multipart/form-data;')) {
+    throw new WorkflowError('Open a fresh portal page and try again.', 403);
+  }
+  const body = await readBody(req, maxFileBytes + 64 * 1024);
+  if (body === null) throw new WorkflowError('The file must be 5 MB or smaller.', 413);
+  let form;
+  try {
+    form = await new Response(body, { headers: { 'Content-Type': type } }).formData();
+  } catch {
+    throw new WorkflowError('The upload form could not be read.');
+  }
+  return { form, file: await validateDocument(form.get('file')) };
+}
+
+function sendAttachment(res, file, baseName) {
+  if (!file) return sendJson(res, 404, { error: 'Document not found.' });
+  const extension = { 'application/pdf': 'pdf', 'image/png': 'png', 'image/jpeg': 'jpg' }[file.mime];
+  return send(res, 200, file.bytes, {
+    'Content-Type': file.mime,
+    'Content-Disposition': `attachment; filename="${baseName}.${extension}"`,
+    'Content-Length': file.bytes.byteLength,
+  });
+}
+
+async function handleDocuments(req, res, url, account) {
+  if (!account) return sendJson(res, 401, { error: 'Sign in required.' });
+  if (sapMode) return sendJson(res, 503, { error: 'The live vendor document connection is pending.' });
+  const vendor = scopeVendor(url, account);
+  if (!vendor) return sendJson(res, 403, { error: 'This account cannot view that vendor.' });
+  const { vendorId, vendorName } = vendor;
+  const parts = url.pathname.split('/');
+  try {
+    if (parts[2] === 'vendor-documents') {
+      if (parts[3]) {
+        const id = Number(parts[3]);
+        if (req.method !== 'GET') return sendJson(res, 405, { error: 'Method not allowed.' });
+        if (!safeId(id)) return sendJson(res, 404, { error: 'Document not found.' });
+        return sendAttachment(res, downloadVendorDocument(vendorId, id), `vendor-document-${id}`);
+      }
+      if (req.method === 'GET') {
+        return sendJson(res, 200, { vendorId, vendorName, categories, documents: listVendorDocuments(vendorId) });
+      }
+      if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed.' });
+      const { form, file } = await parseUpload(req, url.origin);
+      return sendJson(res, 200, { document: uploadVendorDocument(vendorId, account.role, form, file) });
+    }
+
+    const orderId = Number(parts[3]);
+    const order = safeId(orderId) ? getPurchaseOrder(vendorId, orderId) : undefined;
+    if (!order) return sendJson(res, 404, { error: 'Purchase order not found.' });
+    if (parts[5]) {
+      const id = Number(parts[5]);
+      if (req.method !== 'GET') return sendJson(res, 405, { error: 'Method not allowed.' });
+      if (!safeId(id)) return sendJson(res, 404, { error: 'Document not found.' });
+      return sendAttachment(res, downloadPod(vendorId, order.id, id), `${order.poNumber}-POD-${id}`);
+    }
+    if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed.' });
+    if (account.role !== 'vendor') return sendJson(res, 403, { error: 'Only the vendor can submit a POD.' });
+    if (order.status !== 'settled') return sendJson(res, 409, { error: 'POD submission opens after settlement.' });
+    const { form, file } = await parseUpload(req, url.origin);
+    const pods = submitPod(vendorId, order.id, form, file);
+    return sendJson(res, 200, { order: { ...order, pods } });
+  } catch (error) {
+    if (error instanceof WorkflowError) return sendJson(res, error.status, { error: error.message });
     throw error;
   }
 }
@@ -177,7 +273,7 @@ const server = createServer(async (req, res) => {
       const body = await readBody(req, 4096);
       if (body === null) return send(res, 413, 'Form is too large.', { Connection: 'close' });
 
-      const form = new URLSearchParams(body);
+      const form = new URLSearchParams(body.toString('utf8'));
       const candidate = form.get('password') ?? '';
       const account = accounts.get(form.get('email')?.trim().toLowerCase());
       const { salt, passwordKey } = account ?? primaryAccount;
@@ -193,6 +289,11 @@ const server = createServer(async (req, res) => {
       return redirect(res, '/', { 'Set-Cookie': cookie(newToken, sessionLifetime / 1000) });
     }
 
+    if (/^\/api\/vendor-documents(?:\/\d+)?$/.test(path) || /^\/api\/purchase-orders\/\d+\/pod(?:\/\d+)?$/.test(path)) {
+      await handleDocuments(req, res, url, signedInAccount);
+      return;
+    }
+
     if (path === '/api/purchase-orders') {
       await handlePurchaseOrders(req, res, url, signedInAccount);
       return;
@@ -201,7 +302,7 @@ const server = createServer(async (req, res) => {
     if (method !== 'GET') return send(res, 405, 'Method not allowed.');
     if (path === '/login') return signedInAccount ? redirect(res, '/') : showLogin(res);
     if (path === '/' && !signedInAccount) return redirect(res, '/login');
-    if (['/app.js', '/po-workflow.js'].includes(path) && !signedInAccount) return send(res, 401, 'Sign in required.');
+    if (['/app.js', '/po-workflow.js', '/vendor-documents.js'].includes(path) && !signedInAccount) return send(res, 401, 'Sign in required.');
 
     if (path === '/api/orders') {
       const json = { 'Content-Type': 'application/json; charset=utf-8' };

@@ -44,20 +44,43 @@
   </section>
   <section class="panel orders workflow-extra" id="workflow-payments" hidden></section>
 </section>
-<div id="documents-page" hidden><section class="panel orders" id="document-view">
+
+<div id="documents-page" hidden>
+<section class="panel orders" id="vendor-library">
+  <div class="orders-head">
+    <div><h2>Vendor documents</h2><p id="library-vendor">Business, compliance and commercial files.</p></div>
+    <button type="button" class="workflow-primary" id="add-vendor-document" hidden>Upload document</button>
+  </div>
+  <p id="library-status" role="status" class="workflow-status"></p>
+  <div class="library-controls" hidden>
+    <label>Category <select id="library-category"></select></label>
+    <label>Search <input id="library-search" type="search" placeholder="Title, reference or filename"></label>
+  </div>
+  <div class="table-wrap" id="library-table" hidden>
+    <table><thead><tr><th>DOCUMENT</th><th>CATEGORY</th><th>REFERENCE</th><th>UPLOADED</th><th></th></tr></thead>
+      <tbody id="library-rows"></tbody>
+    </table>
+  </div>
+</section>
+<section class="panel orders workflow-extra" id="workflow-documents" hidden></section>
+<section class="panel orders workflow-extra" id="document-view">
   <div class="orders-head"><div><h2>Download reports</h2><p>Export records for the selected vendor and reporting period.</p></div></div>
   <div class="report-list">
     <div><div><b>Purchase order report</b><p>Receipts, received quantities and invoice totals</p></div><button class="download" data-export="orders">Download CSV</button></div>
     <div><div><b>Invoice register</b><p>Invoice numbers, quantities and values</p></div><button class="download" data-export="invoices">Download CSV</button></div>
     <div><div><b>Payment status report</b><p>Invoice values and current payment statuses</p></div><button class="download" data-export="payments">Download CSV</button></div>
   </div>
-  <div class="table-footer">Original invoice and receipt files are currently unavailable.</div>
+
 </section>
-<section class="panel orders workflow-extra" id="workflow-documents" hidden></section></div>
+</div>
 <div class="footnote"><span id="source-note"></span> <span>Need help with a discrepancy? <a>Raise a query →</a></span></div></section></main><div class="toast" id="toast"></div><dialog id="detail"><button class="close">×</button><div id="detail-body"></div></dialog>
 <dialog id="po-dialog" class="workflow-dialog" aria-labelledby="po-dialog-title">
   <button type="button" class="close" aria-label="Close purchase order dialog">×</button>
   <div id="po-dialog-body"></div>
+</dialog>
+<dialog id="vendor-file-dialog" class="workflow-dialog" aria-labelledby="vendor-file-title">
+  <button type="button" class="close" aria-label="Close document form">×</button>
+  <div id="vendor-file-body"></div>
 </dialog>
 <div id="print-proof" hidden></div>
 <script type="module" src="/app.js"></script></body></html>

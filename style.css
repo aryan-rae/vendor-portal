@@ -112,3 +112,17 @@
   #print-proof .table-wrap { overflow: visible; }
   #print-proof td { white-space: normal; }
 }
+
+.library-controls { display: flex; flex-wrap: wrap; gap: 12px; padding: 0 20px 16px; }
+.library-controls label { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; }
+.library-controls select, .library-controls input {
+  min-height: 34px; padding: 6px 9px; border: 1px solid #cfd1d4; border-radius: 5px; background: #fff; font: inherit;
+}
+#library-rows small { display: inline-block; margin-top: 4px; color: var(--muted); }
+.pod-history { padding-left: 0; list-style: none; }
+.pod-history li { padding: 12px 0; border-bottom: 1px solid var(--border); }
+.pod-history p { margin: 5px 0; }
+.pod-history a { display: inline-block; margin-top: 4px; }
+
+.report-list .workflow-actions { justify-content: flex-end; }
+.report-list a.download { display: inline-block; text-decoration: none; }

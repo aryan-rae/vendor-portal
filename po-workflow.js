@@ -14,7 +14,13 @@ const statusLabels = {
   scheduled: 'Delivery booked',
   received: 'Inward recorded · QC pending',
   qc_published: 'QC published · Payment pending',
-  settled: 'Settled · Proof available',
+  settled: 'Settled',
+};
+
+const podLabels = {
+  pending: 'Awaiting Licious review',
+  approved: 'POD approved',
+  returned: 'Returned to vendor',
 };
 
 const nextActions = {
@@ -30,6 +36,30 @@ const encoded = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => encoded[char]);
 const value = (form, name) => form.elements.namedItem(name).value;
 const btn = (label, action, id) => `<button type="button" class="order-link" data-action="${action}" data-po="${id}">${label}</button>`;
+
+function canAcknowledgePayment(role, order) {
+  return role === 'vendor' && order.settlement?.amountPaise > 0 && !order.settlement.acknowledgedAt;
+}
+
+function paymentStatus(order) {
+  if (!order.settlement) return 'Awaiting settlement';
+  if (!order.settlement.amountPaise) return 'Closed · No payment due';
+  return order.settlement.acknowledgedAt ? 'Acknowledged by vendor' : 'Awaiting vendor acknowledgement';
+}
+
+function podStatus(order) {
+  return podLabels[order.pods?.[0]?.status] ?? 'Awaiting vendor submission';
+}
+
+function podUrl(order, pod, vendorId) {
+  return `/api/purchase-orders/${order.id}/pod/${pod.id}?${new URLSearchParams({ vendorId })}`;
+}
+
+function dateTime(value) {
+  return new Intl.DateTimeFormat('en-IN', {
+    dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata',
+  }).format(new Date(value));
+}
 
 function lineInputs(index) {
   return `<div class="po-line">
@@ -52,7 +82,8 @@ function orderSummary(order) {
         <p><b>Payable on accepted quantity</b><br>${inr(order.qc.totalPayablePaise)}</p>` : ''}
       ${order.settlement ? `<p><b>Settlement</b><br>${order.settlement.amountPaise
         ? `${inr(order.settlement.amountPaise)} · ${esc(order.settlement.reference)} · ${formatted(order.settlement.paymentDate)}`
-        : 'No payment due'}</p>` : ''}
+        : 'No payment due'}</p>
+        <p><b>Payment acknowledgement</b><br>${order.settlement.acknowledgedAt ? dateTime(order.settlement.acknowledgedAt) : paymentStatus(order)}</p>` : ''}
     </div>
     ${order.notes ? `<p class="po-note"><b>PO notes</b><br>${esc(order.notes)}</p>` : ''}
     <div class="table-wrap"><table class="po-detail-table">
@@ -70,6 +101,10 @@ function orderSummary(order) {
 }
 
 function actionFields(action, order, slots) {
+  if (action === 'acknowledge_payment') {
+    return `<p>Confirm that you received <b>${inr(order.settlement.amountPaise)}</b>, recorded on
+      ${formatted(order.settlement.paymentDate)} with reference <b>${esc(order.settlement.reference)}</b>.</p>`;
+  }
   if (action === 'acknowledge') return '<p>Confirm that you have received this purchase order. You can book a delivery slot next.</p>';
   if (action === 'schedule') {
     return `<div class="po-fields">
@@ -128,18 +163,24 @@ export function createPoWorkflow({ onInwardChange }) {
 
     const settlements = state.orders.filter(order => order.qc);
     payments.innerHTML = `<div class="orders-head"><div><h2>PO settlements</h2><p>Payable amounts from published QC results.</p></div></div>
-      <div class="table-wrap"><table><thead><tr><th>PO NUMBER</th><th>PAYABLE</th><th>STATUS</th><th>PAYMENT REFERENCE</th></tr></thead>
+      <div class="table-wrap"><table><thead><tr><th>PO NUMBER</th><th>PAYABLE</th><th>STATUS</th><th>PAYMENT REFERENCE</th><th></th></tr></thead>
       <tbody>${settlements.map(order => `<tr><td>${btn(order.poNumber, 'details', order.id)}</td>
-        <td>${inr(order.qc.totalPayablePaise)}</td><td>${order.settlement
-        ? (order.settlement.amountPaise ? 'Payment recorded' : 'Closed · No payment due') : 'Awaiting settlement'}</td>
-        <td>${esc(order.settlement?.reference || '—')}</td></tr>`).join('')
-        || '<tr><td colspan="4">No QC settlements yet.</td></tr>'}</tbody></table></div>`;
+        <td>${inr(order.qc.totalPayablePaise)}</td><td>${paymentStatus(order)}
+        ${order.settlement?.acknowledgedAt ? `<br><small>${dateTime(order.settlement.acknowledgedAt)}</small>` : ''}</td>
+        <td>${esc(order.settlement?.reference || '—')}</td>
+        <td>${canAcknowledgePayment(state.role, order) ? btn('Acknowledge payment', 'acknowledge_payment', order.id) : ''}</td></tr>`).join('')
+        || '<tr><td colspan="5">No QC settlements yet.</td></tr>'}</tbody></table></div>`;
     const completed = settlements.filter(order => order.settlement);
-    documents.innerHTML = `<div class="orders-head"><div><h2>Proof of delivery</h2><p>Inward, QC and settlement records for completed POs.</p></div></div>
-      <div class="report-list">${completed.map(order => `<div><div><b>${order.poNumber}</b><p>Inward ${esc(order.inward.reference)}
-        · ${formatted(order.inward.receivedDate)}</p></div>
-        <button type="button" class="download" data-action="proof" data-po="${order.id}">View proof</button></div>`).join('')
-        || '<div><p>Proof becomes available when a PO is settled.</p></div>'}</div>`;
+    documents.innerHTML = `<div class="orders-head"><div><h2>Proof of delivery</h2><p>Vendor submissions and Licious review for settled POs.</p></div></div>
+      <div class="report-list">${completed.map(order => {
+        const approved = order.pods?.find(item => item.status === 'approved');
+        return `<div><div><b>${order.poNumber}</b><p>${podStatus(order)} · Inward ${esc(order.inward.reference)}</p></div>
+          <div class="workflow-actions">
+            ${approved ? `<a class="download" href="${podUrl(order, approved, state.vendorId)}">Download approved POD</a>` : ''}
+            <button type="button" class="download" data-action="proof" data-po="${order.id}">Open POD</button>
+          </div></div>`;
+      }).join('')
+        || '<div><p>POD submission opens after settlement.</p></div>'}</div>`;
   }
 
   function paint() {
@@ -147,7 +188,7 @@ export function createPoWorkflow({ onInwardChange }) {
     $('#workflow-vendor').textContent = state ? state.vendorName + ' · ' + (state.role === 'team' ? 'Licious team' : 'Vendor account') : '';
     $('#workflow-rows').innerHTML = state?.orders.map(order => {
       const next = nextActions[state.role][order.status];
-      let action = order.settlement ? btn('View proof', 'proof', order.id) : '';
+      let action = order.settlement ? btn('Open POD', 'proof', order.id) : '';
       if (next) {
         const [key, label] = next;
         action = btn(key === 'settle' && !order.qc.totalPayablePaise ? 'Close settlement' : label, key, order.id);
@@ -156,7 +197,8 @@ export function createPoWorkflow({ onInwardChange }) {
         <td>${btn(order.poNumber, 'details', order.id)}</td>
         <td>${esc(order.location)}</td>
         <td>${order.delivery ? `${order.delivery.day}, ${formatted(order.delivery.date)}<br>${order.delivery.slot}` : '—'}</td>
-        <td><span class="status ${order.status === 'settled' ? 'paid' : 'processing'}">${statusLabels[order.status]}</span></td>
+        <td><span class="status ${order.status === 'settled' ? 'paid' : 'processing'}">${statusLabels[order.status]}</span>
+          ${order.settlement ? `<br><small>${podStatus(order)}</small>` : ''}</td>
         <td>${order.qc ? inr(order.qc.totalPayablePaise) : '—'}</td><td>${action}</td>
       </tr>`;
     }).join('') || '<tr><td colspan="6">No purchase orders have been raised for this vendor.</td></tr>';
@@ -198,41 +240,108 @@ export function createPoWorkflow({ onInwardChange }) {
     const next = nextActions[state.role][order.status];
     const action = next ? btn(next[1], next[0], order.id) : '';
     open(order.poNumber, orderSummary(order) + `<div class="workflow-actions">${action}
-      ${order.settlement ? btn('View proof of delivery', 'proof', order.id) : ''}</div>`);
+      ${canAcknowledgePayment(state.role, order) ? btn('Acknowledge payment', 'acknowledge_payment', order.id) : ''}
+      ${order.settlement ? btn('Open proof of delivery', 'proof', order.id) : ''}</div>`);
   }
 
   function showProof(order) {
-    const content = `<div class="proof-heading"><p>Licious Vendor Portal · Prototype</p><h2>Proof of delivery</h2>
-      <p>${order.poNumber} · ${esc(state.vendorName)}</p></div>${orderSummary(order)}`;
-    open(order.poNumber, content + '<button type="button" class="workflow-primary" id="print-pod">Print / Save PDF</button>');
-    $('#print-pod').onclick = () => {
-      const proof = $('#print-proof');
-      proof.innerHTML = content;
-      proof.hidden = false;
-      window.addEventListener('afterprint', () => { proof.hidden = true; }, { once: true });
-      window.print();
+    const current = order.pods?.[0];
+    const allowUpload = state.role === 'vendor' && (!current || current.status === 'returned');
+    const allowReview = state.role === 'team' && current?.status === 'pending';
+    const history = order.pods?.map((item, index, records) => `
+      <li><b>Submission ${records.length - index} · ${podLabels[item.status]}</b>
+        <p>Reference: ${esc(item.reference)} · Submitted ${dateTime(item.submittedAt)}</p>
+        <a class="order-link" href="${podUrl(order, item, state.vendorId)}">Download ${esc(item.filename)}</a>
+        ${item.reviewedAt ? `<p>Reviewed ${dateTime(item.reviewedAt)}${item.reviewNote ? ` · ${esc(item.reviewNote)}` : ''}</p>` : ''}
+      </li>`).join('');
+    open('Proof of delivery', `<p>${order.poNumber} · ${esc(state.vendorName)} · Inward ${esc(order.inward.reference)}</p>
+      <p><b>${podStatus(order)}</b></p>
+      ${history ? `<ul class="pod-history">${history}</ul>` : '<p>The vendor can attach the delivery proof for Licious to review.</p>'}
+      <div class="workflow-actions">
+        ${allowUpload ? btn(current ? 'Resubmit POD' : 'Upload POD', 'upload_pod', order.id) : ''}
+        ${allowReview ? btn('Review POD', 'review_pod', order.id) : ''}
+        ${btn('Print delivery summary', 'print_summary', order.id)}
+      </div>`);
+  }
+
+  function printDeliverySummary(order) {
+    const proof = $('#print-proof');
+    proof.innerHTML = `<div class="proof-heading"><p>Licious Vendor Portal · Prototype</p><h2>Delivery summary</h2>
+      <p>${order.poNumber} · ${esc(state.vendorName)} · ${podStatus(order)}</p></div>${orderSummary(order)}`;
+    proof.hidden = false;
+    window.addEventListener('afterprint', () => { proof.hidden = true; }, { once: true });
+    window.print();
+  }
+
+  function showPodUpload(order) {
+    const requestId = crypto.randomUUID();
+    open('Upload proof of delivery', `<p>${order.poNumber} · ${esc(state.vendorName)}</p>
+      <form class="workflow-form">
+        <label>POD reference<input name="reference" maxlength="100" required></label>
+        <label>Delivery proof<input type="file" name="file" accept=".pdf,.jpg,.jpeg,.png" required>
+          <small>PDF, JPG or PNG up to 5 MB.</small></label>
+        <p class="workflow-error" role="alert"></p>
+        <button type="submit" class="workflow-primary">Submit POD for review</button>
+      </form>`);
+    const form = body.querySelector('form');
+    form.onsubmit = async event => {
+      event.preventDefault();
+      const data = new FormData(form);
+      data.append('requestId', requestId);
+      const query = new URLSearchParams({ vendorId: state.vendorId });
+      await saveAction(form, () => fetch(`/api/purchase-orders/${order.id}/pod?${query}`, { method: 'POST', body: data }), showProof);
     };
   }
 
-  async function submitChange(form, payload) {
+  function showPodReview(order) {
+    const pod = order.pods[0];
+    open('Review proof of delivery', `<p>${order.poNumber} · ${esc(pod.reference)}</p>
+      <form class="workflow-form">
+        <label>Decision<select name="decision" required>
+          <option value="">Choose a decision</option><option value="approved">Approve POD</option>
+          <option value="returned">Return to vendor</option></select></label>
+        <label>Review note<textarea name="note" maxlength="500" rows="3"></textarea>
+          <small>Required when returning a POD.</small></label>
+        <p class="workflow-error" role="alert"></p>
+        <button type="submit" class="workflow-primary">Save review</button>
+      </form>`);
+    const form = body.querySelector('form');
+    form.elements.decision.onchange = () => {
+      form.elements.note.required = form.elements.decision.value === 'returned';
+    };
+    form.onsubmit = event => {
+      event.preventDefault();
+      submitChange(form, { action: 'review_pod', id: order.id, podId: pod.id,
+        decision: value(form, 'decision'), note: value(form, 'note') }, showProof);
+    };
+  }
+
+  function submitChange(form, payload, show = showDetails) {
+    const query = new URLSearchParams({ vendorId: state.vendorId });
+    return saveAction(form, () => fetch(`/api/purchase-orders?${query}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }), order => {
+      show(order);
+      if (payload.action === 'qc') onInwardChange();
+    });
+  }
+
+  async function saveAction(form, request, show) {
     const button = form.querySelector('button[type="submit"]');
     const feedback = form.querySelector('[role="alert"]');
     button.disabled = true;
     feedback.textContent = '';
     try {
-      const response = await fetch(`/api/purchase-orders?${new URLSearchParams({ vendorId: state.vendorId })}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
+      const response = await request();
       if (response.status === 401) return location.assign('/login');
       const result = await response.json();
       if (!response.ok) throw new Error(result.error);
       const order = result.order;
       state.orders = [order, ...state.orders.filter(item => item.id !== order.id)].sort((a, b) => b.id - a.id);
       paint();
-      showDetails(order);
-      if (payload.action === 'qc') onInwardChange();
+      show(order);
     } catch (error) {
       feedback.textContent = error.message;
       button.disabled = false;
@@ -270,7 +379,7 @@ export function createPoWorkflow({ onInwardChange }) {
   }
 
   function showAction(action, order) {
-    const label = nextActions[state.role][order.status][1];
+    const label = action === 'acknowledge_payment' ? 'Acknowledge payment' : nextActions[state.role][order.status][1];
     const title = action === 'settle' && !order.qc.totalPayablePaise ? 'Close settlement' : label;
     open(title, `<p>${order.poNumber} · ${esc(state.vendorName)}</p><form class="workflow-form">
       ${actionFields(action, order, state.deliverySlots)}
@@ -313,7 +422,12 @@ export function createPoWorkflow({ onInwardChange }) {
     const action = button.dataset.action;
     if (action === 'details') showDetails(order);
     else if (action === 'proof' && order.settlement) showProof(order);
-    else if (nextActions[state.role][order.status]?.[0] === action) showAction(action, order);
+    else if (action === 'print_summary' && order.settlement) printDeliverySummary(order);
+    else if (action === 'upload_pod' && order.settlement && state.role === 'vendor'
+      && (!order.pods?.length || order.pods[0].status === 'returned')) showPodUpload(order);
+    else if (action === 'review_pod' && order.pods?.[0]?.status === 'pending' && state.role === 'team') showPodReview(order);
+    else if ((action === 'acknowledge_payment' && canAcknowledgePayment(state.role, order))
+      || nextActions[state.role][order.status]?.[0] === action) showAction(action, order);
   }
 
   $('#raise-po').onclick = showRaise;
