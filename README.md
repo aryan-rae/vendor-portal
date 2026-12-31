@@ -12,7 +12,7 @@ node server.mjs
 
 Open [the local portal](http://localhost:4173/) and sign in with the configured vendor account. The server loads the repo’s local `.env` at startup. Any browser profile on the same Mac can use the configured account and receives its own session. The server binds to the loopback interface. Keep `.env` private.
 
-In demo mode, the primary account can switch between the sample vendors in the sidebar. Setting the optional demo vendor passwords enables separate sign-ins that can access only their own records. In SAP mode, the configured account is scoped to its SAP vendor ID. The server checks credentials, limits repeated attempts and stores sessions in a local SQLite database. Sessions survive refreshes and restarts and expire after eight hours, on sign-out, or when the account credentials or vendor access change. Production use needs vendor identity provisioning, per-vendor data access, and HTTPS.
+In demo mode, the primary account can switch between the sample vendors in the sidebar. Setting the optional demo vendor passwords enables separate sign-ins that can access only their own records. In SAP mode, the configured account is scoped to its SAP vendor ID. The server checks credentials, limits repeated attempts and stores sessions in a local SQLite database. Sessions survive browser and server restarts. They expire after eight hours by default, or after 30 days when **Keep me signed in** is selected on the local demo sign-in page. Sign-out and changes to account credentials or vendor access end the session. Production use needs vendor identity provisioning, per-vendor data access, and HTTPS.
 
 ## Explore the workspace
 

@@ -44,13 +44,15 @@ if (!sapMode) {
     accounts.set(vendor.email, await makeAccount(vendor.email, secret, [vendor], 'vendor'));
   }
 }
-const sessionLifetime = 8 * 60 * 60 * 1000;
+const standardSessionLifetime = 8 * 60 * 60 * 1000;
+const rememberedSessionLifetime = 30 * 24 * 60 * 60 * 1000;
 const attemptWindow = 15 * 60 * 1000;
 const attempts = new Map();
 
 const files = new Map(await Promise.all([
   ['/', 'index.html', 'text/html; charset=utf-8'],
   ['/login', 'login.html', 'text/html; charset=utf-8'],
+  ['/login.js', 'login.js', 'text/javascript; charset=utf-8'],
   ['/style.css', 'style.css', 'text/css; charset=utf-8'],
   ['/favicon.svg', 'favicon.svg', 'image/svg+xml'],
   ['/app.js', 'app.js', 'text/javascript; charset=utf-8'],
@@ -93,12 +95,17 @@ function redirect(res, path, headers) {
   send(res, 303, '', { Location: path, ...headers });
 }
 
-function showLogin(res, status = 200, error = '', headers = {}) {
+function showLogin(res, status = 200, error = '', headers = {}, form) {
   const { body, type } = files.get('/login');
-  send(res, status, body.replace('<!-- login-error -->', error ? `<p class="login-error" role="alert">${error}</p>` : ''), {
-    'Content-Type': type,
-    ...headers,
-  });
+  const emailValue = (form?.get('email') ?? '').slice(0, 254)
+    .replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  const remembered = !sapMode && form?.get('remember') === 'on';
+  const page = body
+    .replace('data-email-value', () => `value="${emailValue}"`)
+    .replace('data-demo-remember', sapMode ? 'hidden' : '')
+    .replace('data-remember-checked', remembered ? 'checked' : '')
+    .replace('<!-- login-error -->', error ? `<p class="login-error" role="alert">${error}</p>` : '');
+  send(res, status, page, { 'Content-Type': type, ...headers });
 }
 
 async function readBody(req, limit) {
@@ -279,12 +286,15 @@ const server = createServer(async (req, res) => {
       const { salt, passwordKey } = account ?? primaryAccount;
       const candidateKey = await deriveKey(candidate, salt, 32);
       if (!timingSafeEqual(candidateKey, passwordKey) || !account) {
-        return showLogin(res, 401, 'The email or password is incorrect.');
+        return showLogin(res, 401, 'The email or password is incorrect.', {}, form);
       }
 
       attempts.delete(address);
       deleteSession(token);
       const newToken = randomBytes(32).toString('hex');
+      const sessionLifetime = !sapMode && form.get('remember') === 'on'
+        ? rememberedSessionLifetime
+        : standardSessionLifetime;
       saveSession(newToken, account, Date.now() + sessionLifetime);
       return redirect(res, '/', { 'Set-Cookie': cookie(newToken, sessionLifetime / 1000) });
     }

@@ -126,3 +126,12 @@
 
 .report-list .workflow-actions { justify-content: flex-end; }
 .report-list a.download { display: inline-block; text-decoration: none; }
+
+.login-card .remember-sign-in { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.login-card .remember-sign-in input { width: 16px; min-height: 0; height: 16px; margin: 0; padding: 0; accent-color: var(--pink); }
+.login-password { position: relative; }
+.login-password input { padding-right: 64px; }
+.login-card .login-password button {
+  position: absolute; top: 5px; right: 5px; border: 0; padding: 6px 9px; background: #fff; color: var(--pink);
+}
+.login-card .login-password button:hover { background: var(--pink-soft); }
